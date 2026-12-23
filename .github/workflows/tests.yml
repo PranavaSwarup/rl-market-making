@@ -3,6 +3,7 @@ on: [push, pull_request]
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -18,5 +19,5 @@ jobs:
           ctest --test-dir build -C Release --output-on-failure
       - name: Python tests
         run: |
-          pip install ".[dev]"
+          pip install -e ".[dev]"
           python -m pytest -q

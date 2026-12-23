@@ -1,0 +1,210 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,amsthm,booktabs,graphicx,tikz,microtype,url,multirow}
+\usepackage[hidelinks]{hyperref}
+\usetikzlibrary{arrows.meta,positioning,fit}
+\graphicspath{{figures/}}
+\newtheorem{proposition}{Proposition}
+\newcommand{\qmax}{q_{\max}}
+\input{numbers}
+
+\begin{document}
+
+\title{Safety-Shielded Reinforcement Learning for Automated Market Making under Execution Latency
+and Adversarial Order Flow}
+
+\author{\IEEEauthorblockN{Pranava Swarup and [Teammate]}
+\IEEEauthorblockA{CSE 819 Robotics, IIIT Bangalore\\ Working draft}}
+
+\maketitle
+
+\input{abstract}
+
+\section{Introduction}
+A market maker continuously quotes a price at which it will buy and a slightly higher price at which
+it will sell. It earns the difference, the spread, and in exchange carries whatever inventory the
+market hands it. The control problem looks like that of a mobile robot. The agent senses a partly
+observed environment, plans, and acts through an actuator that responds late: an order or a
+cancellation takes effect only after the market has moved. Disturbances can also be adversarial.
+Informed traders buy just before the price rises, so the market maker's stale quote is the one that
+gets hit \cite{glosten1985,easley2012}.
+
+The classical controller of Avellaneda and Stoikov (AS) \cite{avellaneda2008} assumes no latency and
+stationary, uninformed order arrivals. Reinforcement learning (RL) can relax those assumptions
+\cite{spooner2018,spooner2020}, but a learned policy gives no guarantee about the inventory it may
+accumulate, and inventory is what turns a bad minute into a large loss. We ask:
+
+\begin{quote}
+\emph{Can a latency-aware RL controller behind a safety shield beat both analytical control and
+unshielded RL on tail risk and inventory stability as latency and toxic flow increase?}
+\end{quote}
+
+Our contributions are:
+\begin{itemize}
+\item An open, deterministic C++20 limit order book simulator with an explicit latency queue and
+informed order flow, exposed through Gymnasium \cite{towers2024} and tested against hand-computed
+episodes, conservation of cash and inventory, and a no-lookahead property.
+\item A runtime shield for learned market-making policies that counts every resting, in-flight and
+cancel-pending order. We prove that it bounds inventory for any latency, order size and order flow,
+and we measure what happens when the in-flight term is left out.
+\item A controlled comparison of fixed-spread, AS, PPO and SAC controllers, with and without the
+shield, over four market regimes, five latencies and five seeds, with every controller facing the
+same price paths and incoming orders.
+\end{itemize}
+
+\section{Related Work}
+\textbf{Analytical market making.} AS \cite{avellaneda2008} derives quotes from a reservation price
+that shifts with inventory. Gu\'eant et al.\ \cite{gueant2013} solve the problem under inventory
+limits. Closest to our shield, Gao and Wang \cite{gao2020} study market making with latency and
+restrict the admissible actions so that an order still able to fill cannot push inventory past its
+bound. Their setting has unit orders and a constant latency below one decision period, and is solved
+by dynamic programming. We instead filter an arbitrary learned policy at run time, over delays of
+many decision periods.
+
+\textbf{RL for market making.} Spooner et al.\ \cite{spooner2018} introduced temporal-difference
+agents in a data-driven simulator, and later adversarial training for robustness
+\cite{spooner2020}. mbt-gym \cite{jerome2022} provides fast model-based environments. Relaver
+\cite{relaver2025} is the closest RL work: it models random order latency and puts pending orders in
+the state, but controls inventory by penalties and rule-based liquidation, which are soft. Others
+suppress quotes on the side that would exceed a cap \cite{guo2023,moret2026}.
+
+\textbf{Safe RL and delay.} Shielding \cite{alshiekh2018} overrides an agent's action only when it
+would violate a specification, and control barrier functions \cite{ames2017,ames2019} enforce forward
+invariance of a safe set. Shields that account for delay exist in robotics
+\cite{cano2023,narasimhan2023}. Action delay can be absorbed by adding pending actions to the state
+\cite{katsikopoulos2003}, which motivates our observation design. In finance, runtime safety layers
+have been applied to execution \cite{borjigin2025} and hedging \cite{zhang2025tailsafe}. To our
+knowledge, no earlier work combines a run-time shield with worst-case accounting of in-flight orders
+for learned market-making policies and measures the value of that accounting. The idea has a
+practical counterpart: Indian rules already ask trading algorithms to account for executed,
+unexecuted and unconfirmed orders before sending more \cite{sebi2023}.
+
+\section{System and Simulator}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize,node distance=5.2mm and 4.5mm,
+  box/.style={draw=black!55,rounded corners=2pt,minimum height=8.5mm,align=center,
+              minimum width=17mm},
+  arr/.style={-{Stealth[length=1.8mm]},black!70}]
+\node[box] (sense) {Sense\\book feed};
+\node[box,right=of sense] (perc) {Perceive\\features};
+\node[box,right=of perc] (plan) {Plan\\AS / PPO / SAC};
+\node[box,below=9mm of plan,fill=blue!10] (shield) {Safety shield\\$q\!+\!B\!\le\!\qmax$};
+\node[box,left=of shield] (act) {Act\\latency $\tau$};
+\node[box,left=of act] (mkt) {Exchange\\C++ book};
+\draw[arr] (sense)--(perc); \draw[arr] (perc)--(plan); \draw[arr] (plan)--(shield);
+\draw[arr] (shield)--(act); \draw[arr] (act)--(mkt); \draw[arr] (mkt)--(sense);
+\end{tikzpicture}
+\caption{The market maker as a sense--perceive--plan--act loop. The shield is the last step before
+the delayed actuator.}
+\label{fig:arch}
+\end{figure}
+
+Figure~\ref{fig:arch} shows the loop. Prices are integers in ticks, quantities are lots, and P\&L is
+in tick-lots.
+
+\textbf{Matching engine.} The book matches by price, then by time. Price levels sit in a sorted map,
+each holding a first-in-first-out queue, and a hash index makes cancellation $O(1)$. When background
+orders are cancelled, the newest leave first, so the agent never gains queue position for free.
+
+\textbf{Market model.} A hidden efficient price follows a random walk with volatility
+$\sigma=0.3$ ticks per step. Background makers quote eight levels of about five lots each, starting
+1.5 ticks from that price, cancel quotes that become stale, and refill part of the missing depth each
+step. Noise traders send market orders at Poisson times (0.4 per step) with geometric sizes (mean 4).
+We use four regimes:
+\begin{itemize}
+\item \emph{Calm:} the stationary world above.
+\item \emph{Volatile:} spikes of about 60 steps in which volatility triples, depth falls by 40\% and
+the background half-spread widens by one tick.
+\item \emph{Toxic:} bursts of about 20 steps in which informed traders sweep one side, starting three
+steps before the price begins to drift their way at 0.5 ticks per step.
+\item \emph{Out of distribution (OOD):} both shocks together, more frequent and stronger, with
+Student-$t$ price moves and fewer noise traders. No agent or baseline ever trains or tunes on it.
+\end{itemize}
+
+\textbf{Latency.} A message sent at step $t$ reaches the exchange at step $t+\tau$, with
+$\tau\in\{0,1,3,5,10\}$. Until then the old quote stays live and can be hit. A late quote that
+crosses the market executes at once and pays the taker fee.
+
+\textbf{Accounting.} Maker and taker fees are 0.1 and 0.5 ticks per lot. Inventory is valued at a mid
+that ignores the agent's own quotes; otherwise the agent could move its own valuation by quoting
+inside the spread. An episode lasts 1{,}000 steps and ends by selling or buying back the remaining
+position through the book.
+
+\textbf{Verification.} The test suite checks a hand-computed five-step episode, rebuilds cash and
+inventory from the fill record at every step, compares the book with a full recount during 200{,}000
+random operations, and confirms that observations do not change when only the future is changed. Price
+paths and incoming orders use random streams that the agent cannot affect, so all controllers face
+the same market for a given seed. The simulator runs \numSteps{} steps per second on one core, or
+\numNs{}\,$\mu$s per step, and the bare matching engine processes \numOps{} million operations per
+second.
+
+\section{Control Methodology}
+\subsection{Decision process}
+\textbf{Observation.} Twenty features: spread, depth imbalance, realised volatility, fast and slow
+averages of signed order flow, recent return, inventory $q_t/\qmax$, time left, rolling drawdown, the
+position of the agent's resting quotes, and six \emph{latency features} describing $\tau$ and the
+orders still travelling.
+
+\textbf{Action.} Two numbers set a half-spread $h\in[0.5,8.5]$ and a skew $s\in[-4,4]$ in ticks,
+giving bid and ask offsets $\delta^b=h+s$ and $\delta^a=h-s$ from the mid. This is a change of
+coordinates of the pair $(\delta^b,\delta^a)$ that makes inventory skew a single output. Offsets
+above 8 ticks mean no quote.
+
+\textbf{Reward.} With wealth $W_t$ equal to cash plus inventory at the mid, net of fees,
+\begin{equation}
+r_t = W_t - W_{t-1} - \eta\, q_t^2,\qquad \eta = 0.03 .
+\end{equation}
+
+\subsection{Baselines}
+The \emph{fixed-spread} controller quotes a constant offset. \emph{Avellaneda--Stoikov} quotes around
+the reservation price,
+\begin{align}
+r &= s - q\,\gamma\sigma^2(T-t),\\
+\delta^a+\delta^b &= \gamma\sigma^2(T-t) + \tfrac{2}{\gamma}\ln\!\left(1+\tfrac{\gamma}{k}\right).
+\end{align}
+We fit $\sigma=\calSigma$ and $k=\calK$ to the calm simulator and choose $\gamma$ by grid search on
+the agents' own training markets and objective ($\gamma=\calGammaNone$ without the shield and
+$\calGammaShield$ with it). The fixed offset, \calOffset{} ticks, is chosen for mean P\&L, because
+under the inventory-penalised objective its best setting is not to trade.
+
+\subsection{Learned controllers}
+We train PPO \cite{schulman2017} for 8 million steps and SAC \cite{haarnoja2018} for 1 million steps
+with Stable-Baselines3 \cite{raffin2021}, using two hidden layers of 64 units. Each training episode
+draws one of the three training regimes and one of the five latencies at random, in the spirit of
+domain randomisation \cite{tobin2017}. Shielded agents train with the shield in the loop. We train
+five seeds of every agent, since single deep RL runs are unreliable evidence \cite{henderson2018}.
+
+\subsection{Safety shield}
+Let $q$ be the inventory. Let $B$ be the total size of all buy orders that could still fill: resting
+in the book, in flight, or resting but with a cancellation still in flight. Let $S$ be the same for
+sell orders.
+
+\begin{proposition}
+Suppose $q=0$ and $B=S=0$ initially, and a buy order of size $n$ is sent only if $q+B+n\le\qmax$ and a
+sell order only if $q-S-n\ge-\qmax$. Then $|q|\le\qmax$ at all times, for any order sizes, any
+message delays and any order flow.
+\end{proposition}
+\begin{proof}
+Consider $U=q+B$. A buy fill of $m$ lots adds $m$ to $q$ and removes $m$ from $B$, so $U$ is
+unchanged. A sell fill lowers $q$ and so $U$. An arrival moves lots within $B$. A cancellation, or the
+expiry of an unfilled market order, lowers $B$. Only sending a buy order raises $U$, and the rule then
+keeps $U\le\qmax$. Since $B\ge0$, $q\le U\le\qmax$. The lower bound follows by symmetry with
+$q-S$.
+\end{proof}
+
+The argument is a discrete barrier certificate \cite{ames2019}: the set $\{q+B\le\qmax,\;
+q-S\ge-\qmax\}$ is forward invariant. The bound is simple; what matters is that a check on $q$ alone
+is \emph{not} invariant once $\tau>0$, because several orders can be in flight at once.
+
+The deployed shield has three layers: (i) the hard check above, with $\qmax=20$; (ii) a soft zone, in
+which $|q|\ge0.8\,\qmax$ stops quoting the side that adds risk and moves the other to within one tick
+of the mid; and (iii) an emergency stop, which cancels all quotes, trades out of the position with
+market orders and pauses for 20 steps when wealth falls more than 150 tick-lots below its peak in the
+last 50 steps. The proposition covers all three, because emergency orders pass the same check.
+
+\input{results}
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

@@ -24,7 +24,7 @@ You need Python 3.10 or newer, CMake 3.18 or newer, and a C++20 compiler. On Win
 python -m venv .venv
 .venv\Scripts\activate            # Windows
 source .venv/bin/activate         # Linux or macOS
-pip install ".[dev]"
+pip install -e ".[dev]"
 ```
 
 ## Test
