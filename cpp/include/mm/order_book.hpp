@@ -53,8 +53,8 @@ public:
     bool cancel(OrderId id);
 
     // Cancels up to `qty` of background quantity at a level, newest orders first.
-    // Orders ahead of the agent leave last, so the agent never gains queue
-    // position from a cancel behind it: the conservative choice.
+    // Orders ahead of the agent leave last, so the agent moves up the queue only
+    // once everything behind it is gone: the conservative choice.
     Qty cancel_background(Side side, Price price, Qty qty);
 
     std::optional<Price> best(Side side) const;             // over all orders

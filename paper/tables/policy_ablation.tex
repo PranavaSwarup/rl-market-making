@@ -1,0 +1,10 @@
+\begin{tabular}{lrrrrrrrr}
+\toprule
+ & \multicolumn{2}{c}{Calm, 0} & \multicolumn{2}{c}{Toxic, 0} & \multicolumn{2}{c}{Toxic, 5} & \multicolumn{2}{c}{OOD, 5} \\
+Policy & P\&L & CVaR & P\&L & CVaR & P\&L & CVaR & P\&L & CVaR \\
+\midrule
+PPO (full) & 302 & $-$252 & 244 & $-$40 & $-$54 & 876 & $-$1227 & 6507 \\
+Latency-blind & 279 & $-$236 & 274 & $-$167 & $-$55 & 912 & $-$1261 & 6929 \\
+Calm-trained & 350 & $-$297 & 174 & 467 & $-$158 & 1523 & $-$1697 & 8581 \\
+\bottomrule
+\end{tabular}

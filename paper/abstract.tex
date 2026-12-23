@@ -1,0 +1,15 @@
+\begin{abstract}
+An automated market maker is a controller with a delayed actuator: its orders and cancellations take
+effect only after the market has moved, and informed traders exploit the gap. We build a deterministic
+C++20 limit order book simulator with an explicit latency queue and toxic order flow, and use it to
+compare analytical control (Avellaneda--Stoikov, AS) with PPO and SAC agents, with and without a
+safety shield. The shield counts every resting, in-flight and cancel-pending order, which gives a hard
+inventory bound for any latency; we prove the bound and find no violation in testing. Across four
+regimes and five latencies, the shield cut PPO's average 95\% CVaR loss by 3{,}647 tick-lots on
+out-of-distribution markets at no measurable cost in calm ones. A naive shield that checks only
+current inventory broke the limit once latency was present. Learning itself gave a mixed result. PPO
+beat the tuned AS controllers in calm and volatile markets but lost to them under toxic flow
+and out of distribution, where a stationary form of AS with a simple order-flow signal was the
+strongest controller at most latencies. In this setting the shield is what makes the learned policies
+usable, and a well-tuned analytical baseline remains hard to beat.
+\end{abstract}

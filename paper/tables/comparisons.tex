@@ -1,0 +1,29 @@
+\begin{tabular}{llrrrr}
+\toprule
+ & & Calm & Volatility spikes & Toxic bursts & Out of distribution \\
+\midrule
+AS-stat vs AS & P\&L & \textbf{+34 [33, 34]} & \textbf{+33 [31, 34]} & \textbf{+50 [45, 55]} & \textbf{+109 [92, 125]} \\
+ & CVaR & \textbf{$-$38 [$-$40, $-$36]} & \textbf{$-$51 [$-$60, $-$42]} & \textbf{$-$237 [$-$291, $-$187]} & \textbf{$-$737 [$-$862, $-$585]} \\
+\addlinespace[2pt]
+PPO vs AS-flow & P\&L & \textbf{+35 [29, 42]} & \textbf{+40 [34, 46]} & \textit{$-$58 [$-$75, $-$42]} & \textit{$-$710 [$-$855, $-$564]} \\
+ & CVaR & \textbf{$-$26 [$-$29, $-$23]} & \textbf{$-$16 [$-$33, $-$1]} & \textit{+504 [361, 666]} & \textit{+4277 [2928, 5584]} \\
+\addlinespace[2pt]
+SAC vs AS-flow & P\&L & \textit{$-$41 [$-$64, $-$21]} & \textit{$-$32 [$-$51, $-$15]} & \textit{$-$98 [$-$121, $-$77]} & \textit{$-$194 [$-$234, $-$144]} \\
+ & CVaR & \textit{+68 [39, 106]} & \textit{+83 [56, 118]} & \textit{+364 [270, 467]} & \textit{+739 [592, 922]} \\
+\addlinespace[2pt]
+PPO+shield vs AS-flow+shield & P\&L & \textbf{+31 [22, 40]} & \textbf{+39 [31, 47]} & \textit{$-$36 [$-$43, $-$30]} & \textit{$-$250 [$-$296, $-$194]} \\
+ & CVaR & \textbf{$-$24 [$-$31, $-$16]} & \textbf{$-$22 [$-$41, $-$3]} & \textit{+233 [203, 263]} & \textit{+681 [522, 808]} \\
+\addlinespace[2pt]
+SAC+shield vs AS-flow+shield & P\&L & \textit{$-$19 [$-$23, $-$15]} & \textit{$-$17 [$-$21, $-$11]} & \textit{$-$71 [$-$81, $-$61]} & \textit{$-$106 [$-$141, $-$79]} \\
+ & CVaR & \textit{+25 [23, 28]} & \textit{+41 [26, 58]} & \textit{+227 [181, 272]} & \textit{+213 [129, 313]} \\
+\addlinespace[2pt]
+AS-flow+shield vs AS-flow & P\&L & +0 [0, 0] & \textit{$-$0 [$-$0, $-$0]} & $-$0 [$-$1, 0] & \textbf{+7 [5, 8]} \\
+ & CVaR & +0 [0, 0] & \textit{+1 [1, 2]} & \textbf{$-$5 [$-$9, $-$1]} & \textbf{$-$51 [$-$64, $-$35]} \\
+\addlinespace[2pt]
+PPO+shield vs PPO & P\&L & $-$4 [$-$15, 7] & $-$1 [$-$10, 9] & \textbf{+21 [6, 36]} & \textbf{+467 [315, 618]} \\
+ & CVaR & +2 [$-$6, 9] & $-$4 [$-$25, 19] & \textbf{$-$275 [$-$413, $-$128]} & \textbf{$-$3647 [$-$4856, $-$2286]} \\
+\addlinespace[2pt]
+SAC+shield vs SAC & P\&L & \textbf{+21 [0, 41]} & +15 [$-$3, 33] & \textbf{+27 [4, 52]} & \textbf{+94 [39, 143]} \\
+ & CVaR & \textbf{$-$43 [$-$80, $-$13]} & \textbf{$-$41 [$-$76, $-$9]} & \textbf{$-$142 [$-$258, $-$40]} & \textbf{$-$577 [$-$778, $-$392]} \\
+\bottomrule
+\end{tabular}

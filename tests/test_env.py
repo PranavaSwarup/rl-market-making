@@ -5,7 +5,7 @@ from gymnasium.utils.env_checker import check_env
 from mmrl import OBS_DIM, Owner, OrderBook, Side, Simulator, VecSimulator
 from mmrl.controllers import AvellanedaStoikov, FixedSpread
 from mmrl.envs import LATENCY_FEATURES, MarketMakingEnv, MarketMakingVecEnv, action_to_offsets
-from mmrl.evaluate import cvar_loss, run_episodes
+from mmrl.evaluate import cvar_loss, paired_bootstrap, run_episodes
 from mmrl.presets import LATENCIES, REGIMES, TRAIN_REGIMES, make_config, training_configs
 
 
@@ -113,3 +113,22 @@ def test_simulator_exposes_accounting_identity():
     for _ in range(200):
         sim.step(1.0, 1.0)
         assert sim.wealth == pytest.approx(sim.cash + sim.inventory * sim.mid)
+
+
+def test_paired_bootstrap():
+    rng = np.random.default_rng(1)
+    base = rng.normal(0, 50, size=(1, 400))
+    better = np.repeat(base, 5, axis=0) + 10.0  # same episodes, always 10 better
+    point, low, high = paired_bootstrap(better, base, np.mean, draws=200)
+    assert point == pytest.approx(10.0) and low == pytest.approx(10.0) == high
+    _, low, high = paired_bootstrap(rng.normal(0, 50, (5, 400)), base, np.mean, draws=200)
+    assert low < 0 < high
+
+
+def test_stationary_model_ignores_time():
+    obs = np.zeros((2, OBS_DIM), dtype=np.float32)
+    obs[:, 6], obs[:, 7] = 0.1, (1.0, 0.0)
+    quotes = AvellanedaStoikov(0.1, 0.3, 1.0, horizon_left=100)(obs)
+    assert np.array_equal(quotes[0], quotes[1])
+    textbook = AvellanedaStoikov(0.1, 0.3, 1.0)(obs)
+    assert not np.array_equal(textbook[0], textbook[1])

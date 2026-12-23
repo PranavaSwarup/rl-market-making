@@ -4,7 +4,7 @@ import numpy as np
 
 from .envs import LATENCY_FEATURES, action_to_offsets
 
-INVENTORY, TIME_LEFT = 6, 7  # observation indices, see Simulator::observe
+FLOW, INVENTORY, TIME_LEFT = 3, 6, 7  # observation indices, see Simulator::observe
 
 
 class FixedSpread:
@@ -20,26 +20,33 @@ class FixedSpread:
 class AvellanedaStoikov:
     """Avellaneda and Stoikov (2008) with constant, pre-calibrated parameters.
 
-    reservation price  r = s - q * gamma * sigma^2 * (T - t)
-    total spread       gamma * sigma^2 * (T - t) + (2 / gamma) * ln(1 + gamma / k)
+    reservation price  r = s - q * gamma * sigma^2 * tau
+    total spread       gamma * sigma^2 * tau + (2 / gamma) * ln(1 + gamma / k)
 
-    `markup` widens each side by a fixed cost. The original model has no fees; this is
-    used only for the Indian-cost experiment and is zero elsewhere.
+    tau is the time left, T - t, in the original model. Over a long episode that
+    makes the quotes far too inventory-averse at the start and careless at the end,
+    so passing `horizon_left` fixes tau to a constant: the stationary variant.
+
+    `flow_skew` also shifts both quotes by that many ticks per unit of the signed-flow
+    feature, a simple defence against informed traders. `markup` widens each side by a
+    fixed cost; the original model has no fees. Both are extensions, off by default.
     """
 
-    def __init__(self, gamma, sigma, k, horizon=1000, q_max=20, markup=0.0):
+    def __init__(self, gamma, sigma, k, horizon_left=None, flow_skew=0.0, markup=0.0,
+                 horizon=1000, q_max=20):
         self.gamma, self.sigma, self.k = gamma, sigma, k
-        self.horizon, self.q_max, self.markup = horizon, q_max, markup
+        self.horizon_left, self.flow_skew, self.markup = horizon_left, flow_skew, markup
+        self.horizon, self.q_max = horizon, q_max
 
     def __call__(self, obs):
         q = obs[:, INVENTORY] * self.q_max
-        remaining_variance = self.gamma * self.sigma**2 * obs[:, TIME_LEFT] * self.horizon
-        half = 0.5 * remaining_variance + np.log1p(self.gamma / self.k) / self.gamma
-        half = half + self.markup
-        skew = q * remaining_variance
+        tau = (obs[:, TIME_LEFT] * self.horizon if self.horizon_left is None
+               else np.full(len(obs), self.horizon_left))
+        risk = self.gamma * self.sigma**2 * tau
+        half = 0.5 * risk + np.log1p(self.gamma / self.k) / self.gamma + self.markup
         # bid = s - skew - half and ask = s - skew + half, written as offsets from s.
-        offsets = np.stack([half + skew, half - skew], axis=1)
-        return offsets.astype(np.float32)
+        skew = q * risk - self.flow_skew * obs[:, FLOW]
+        return np.stack([half + skew, half - skew], axis=1).astype(np.float32)
 
 
 class Policy:

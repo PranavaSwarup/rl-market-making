@@ -4,15 +4,11 @@ import numpy as np
 
 from ._core import VecSimulator
 
-EPISODES = 400
+EPISODES = 1000
+TEST_SEED = 1_000_000  # cannot coincide with training (0-4) or tuning (500,000) seeds
 STATS = ("pnl", "objective", "max_drawdown", "mean_abs_inventory", "max_abs_inventory", "violation_rate",
          "maker_lots", "taker_lots", "fees", "spread_capture", "markout", "toxic_share",
          "emergencies")
-
-
-def eval_seed(seed):
-    """Test episodes. Offset so they can never coincide with training or tuning seeds."""
-    return 1_000_000 + seed
 
 
 def run_episodes(controller, config, seed, episodes=EPISODES):
@@ -27,16 +23,38 @@ def run_episodes(controller, config, seed, episodes=EPISODES):
 
 
 def cvar_loss(pnl, level=0.95):
-    """Average loss over the worst 5% of episodes. Positive means money lost."""
-    losses = np.sort(-np.asarray(pnl))[::-1]
-    return float(losses[:max(1, round(len(losses) * (1 - level)))].mean())
+    """Average loss over the worst 5% of episodes (last axis). Positive means money lost."""
+    pnl = np.asarray(pnl)
+    worst = max(1, round(pnl.shape[-1] * (1 - level)))
+    return -np.partition(pnl, worst - 1, axis=-1)[..., :worst].mean(axis=-1)
+
+
+def paired_bootstrap(a, b, statistic, draws=1000, seed=0):
+    """95% interval for statistic(a) - statistic(b), averaged over training seeds.
+
+    a, b: P&L arrays of shape (training seeds, ..., episodes) on the same test episodes.
+    `statistic` maps one seed's array to a number.
+    Both sources of luck are resampled: which seeds were trained (independently for a
+    and b) and which episodes were drawn (jointly, because the episodes are shared).
+    """
+    rng = np.random.default_rng(seed)
+    a, b = np.atleast_2d(a), np.atleast_2d(b)
+    point = np.mean([statistic(x) for x in a]) - np.mean([statistic(x) for x in b])
+    diffs = []
+    for _ in range(draws):
+        episodes = rng.integers(a.shape[-1], size=a.shape[-1])
+        sample = [np.mean([statistic(m[i][..., episodes])
+                           for i in rng.integers(len(m), size=len(m))]) for m in (a, b)]
+        diffs.append(sample[0] - sample[1])
+    low, high = np.percentile(diffs, [2.5, 97.5])
+    return float(point), float(low), float(high)
 
 
 def summarise(stats):
     pnl = stats["pnl"]
     out = {k: float(v.mean()) for k, v in stats.items()}
     out["pnl_std"] = float(pnl.std(ddof=1))
-    out["sharpe"] = float(pnl.mean() / pnl.std(ddof=1))  # per episode, not annualised
-    out["cvar95"] = cvar_loss(pnl)
+    out["sharpe"] = float(pnl.mean() / pnl.std(ddof=1)) if pnl.std() > 0 else 0.0  # per episode, not annualised
+    out["cvar95"] = float(cvar_loss(pnl))
     out["worst_inventory"] = float(stats["max_abs_inventory"].max())
     return out

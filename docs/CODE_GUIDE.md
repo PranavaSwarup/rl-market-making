@@ -11,8 +11,8 @@ Read the code in this order. Each row builds on the one before it.
 | 5 | `cpp/src/simulator.cpp` | One episode: messages, latency, accounts, reward | The five events inside `step`, in order |
 | 6 | `cpp/include/mm/shield.hpp` | The safety shield | The proof in the header comment |
 | 7 | `mmrl/envs.py` | Gymnasium wrapper | What the 2 actions and 20 observations mean |
-| 8 | `mmrl/controllers.py` | Fixed spread and Avellaneda-Stoikov | What gamma does to the quotes |
-| 9 | `mmrl/train.py` | PPO and SAC training | The six variants and what each one tests |
+| 8 | `mmrl/controllers.py` | Fixed spread and three forms of Avellaneda-Stoikov | What gamma does to the quotes, and why the stationary form does better |
+| 9 | `mmrl/train.py` | PPO and SAC training | The seven variants and what each one tests |
 | 10 | `mmrl/evaluate.py`, `scripts/run_experiments.py` | Held-out testing | Why every controller sees the same markets |
 
 ## One step of the simulator
@@ -53,7 +53,7 @@ Read the code in this order. Each row builds on the one before it.
 | Choice | Reason |
 |---|---|
 | The mid ignores the agent's own quotes | Otherwise the agent could move the price its inventory is valued at |
-| Background cancels remove the newest orders first | The agent never gains queue position for free, so fills are not overstated |
+| Background cancels remove the newest orders first | The agent moves up the queue as little as possible, so fills are not overstated |
 | Hand-written random distributions | The standard library's differ between compilers, which would break reproducibility |
 | Price path uses its own random stream | Every controller faces the same market, so differences come from the controller |
 | Position closed at the end by walking the book | A large leftover position costs what it would really cost |

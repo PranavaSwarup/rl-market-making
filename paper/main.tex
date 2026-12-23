@@ -41,12 +41,12 @@ unshielded RL on tail risk and inventory stability as latency and toxic flow inc
 Our contributions are:
 \begin{itemize}
 \item An open, deterministic C++20 limit order book simulator with an explicit latency queue and
-informed order flow, exposed through Gymnasium \cite{towers2024} and tested against hand-computed
-episodes, conservation of cash and inventory, and a no-lookahead property.
+informed order flow, exposed through Gymnasium \cite{towers2024} and tested against a hand-computed
+episode, conservation of cash and inventory, and a no-lookahead property.
 \item A runtime shield for learned market-making policies that counts every resting, in-flight and
 cancel-pending order. We prove that it bounds inventory for any latency, order size and order flow,
 and we measure what happens when the in-flight term is left out.
-\item A controlled comparison of fixed-spread, AS, PPO and SAC controllers, with and without the
+\item A controlled comparison of fixed-spread, analytical, PPO and SAC controllers, with and without the
 shield, over four market regimes, five latencies and five seeds, with every controller facing the
 same price paths and incoming orders.
 \end{itemize}
@@ -104,7 +104,7 @@ in tick-lots.
 
 \textbf{Matching engine.} The book matches by price, then by time. Price levels sit in a sorted map,
 each holding a first-in-first-out queue, and a hash index makes cancellation $O(1)$. When background
-orders are cancelled, the newest leave first, so the agent never gains queue position for free.
+orders are cancelled, the newest leave first, which limits how far the agent moves up the queue.
 
 \textbf{Market model.} A hidden efficient price follows a random walk with volatility
 $\sigma=0.3$ ticks per step. Background makers quote eight levels of about five lots each, starting
@@ -116,39 +116,43 @@ We use four regimes:
 \item \emph{Volatile:} spikes of about 60 steps in which volatility triples, depth falls by 40\% and
 the background half-spread widens by one tick.
 \item \emph{Toxic:} bursts of about 20 steps in which informed traders sweep one side, starting three
-steps before the price begins to drift their way at 0.5 ticks per step.
-\item \emph{Out of distribution (OOD):} both shocks together, more frequent and stronger, with
-Student-$t$ price moves and fewer noise traders. No agent or baseline ever trains or tunes on it.
+steps before the price begins to drift their way at 0.5 ticks per step. Background makers thin the
+swept side by 40\% meanwhile.
+\item \emph{Out of distribution (OOD):} volatility spikes as above, together with toxic bursts that are more frequent, longer
+and stronger, fat-tailed (Student-$t$) price moves and fewer noise traders. No agent or baseline ever trains or tunes on it.
 \end{itemize}
 
 \textbf{Latency.} A message sent at step $t$ reaches the exchange at step $t+\tau$, with
 $\tau\in\{0,1,3,5,10\}$. Until then the old quote stays live and can be hit. A late quote that
-crosses the market executes at once and pays the taker fee.
+crosses the market executes at once and pays the taker fee. Market data and fill reports arrive
+without delay.
 
 \textbf{Accounting.} Maker and taker fees are 0.1 and 0.5 ticks per lot. Inventory is valued at a mid
 that ignores the agent's own quotes; otherwise the agent could move its own valuation by quoting
 inside the spread. An episode lasts 1{,}000 steps and ends by selling or buying back the remaining
-position through the book.
+position through the book; any part larger than the visible depth trades one tick beyond the last
+level.
 
 \textbf{Verification.} The test suite checks a hand-computed five-step episode, rebuilds cash and
 inventory from the fill record at every step, compares the book with a full recount during 200{,}000
-random operations, and confirms that observations do not change when only the future is changed. Price
-paths and incoming orders use random streams that the agent cannot affect, so all controllers face
-the same market for a given seed. The simulator runs \numSteps{} steps per second on one core, or
+random operations, and confirms that observations do not change when only the future is changed. The hidden
+price and incoming orders use random streams that the agent cannot affect, so all controllers face
+the same disturbances for a given seed. The simulator runs \numSteps{} steps per second on one core, or
 \numNs{}\,$\mu$s per step, and the bare matching engine processes \numOps{} million operations per
 second.
 
 \section{Control Methodology}
 \subsection{Decision process}
 \textbf{Observation.} Twenty features: spread, depth imbalance, realised volatility, fast and slow
-averages of signed order flow, recent return, inventory $q_t/\qmax$, time left, rolling drawdown, the
-position of the agent's resting quotes, and six \emph{latency features} describing $\tau$ and the
+averages of signed order flow, recent return, inventory $q_t/\qmax$, time left, rolling drawdown, a
+flag for the shield's pause, the state of the agent's resting quotes, and six \emph{latency features} describing $\tau$ and the
 orders still travelling.
 
 \textbf{Action.} Two numbers set a half-spread $h\in[0.5,8.5]$ and a skew $s\in[-4,4]$ in ticks,
 giving bid and ask offsets $\delta^b=h+s$ and $\delta^a=h-s$ from the mid. This is a change of
 coordinates of the pair $(\delta^b,\delta^a)$ that makes inventory skew a single output. Offsets
-above 8 ticks mean no quote.
+above 8 ticks mean no quote, for every controller; smaller ones are raised to at least 0.5 and rounded
+outward to whole ticks.
 
 \textbf{Reward.} With wealth $W_t$ equal to cash plus inventory at the mid, net of fees,
 \begin{equation}
@@ -162,9 +166,17 @@ the reservation price,
 r &= s - q\,\gamma\sigma^2(T-t),\\
 \delta^a+\delta^b &= \gamma\sigma^2(T-t) + \tfrac{2}{\gamma}\ln\!\left(1+\tfrac{\gamma}{k}\right).
 \end{align}
-We fit $\sigma=\calSigma$ and $k=\calK$ to the calm simulator and choose $\gamma$ by grid search on
-the agents' own training markets and objective ($\gamma=\calGammaNone$ without the shield and
-$\calGammaShield$ with it). The fixed offset, \calOffset{} ticks, is chosen for mean P\&L, because
+We fit $\sigma=\calSigma$ and $k=\calK$ to the calm simulator. We test three forms:
+\begin{itemize}
+\item \emph{AS}, the textbook model, with $T-t$ the time left in the episode;
+\item \emph{AS-stat}, stationary, with $T-t$ replaced by a constant, so that each lot held shifts the
+quotes by a fixed number of ticks;
+\item \emph{AS-flow}, which adds a shift proportional to the recent signed order flow, a simple defence
+against informed traders.
+\end{itemize}
+All free parameters are chosen by grid search on the agents' own training markets and objective, over
+3{,}000 validation episodes per candidate. The search selects $\gamma=\calGammaNone$ for AS and a skew
+of \calStatSkew{} ticks per lot for the other two, with and without the shield. The fixed offset, \calOffset{} ticks, is chosen for mean P\&L, because
 under the inventory-penalised objective its best setting is not to trade.
 
 \subsection{Learned controllers}
@@ -197,8 +209,8 @@ q-S\ge-\qmax\}$ is forward invariant. The bound is simple; what matters is that 
 is \emph{not} invariant once $\tau>0$, because several orders can be in flight at once.
 
 The deployed shield has three layers: (i) the hard check above, with $\qmax=20$; (ii) a soft zone, in
-which $|q|\ge0.8\,\qmax$ stops quoting the side that adds risk and moves the other to within one tick
-of the mid; and (iii) an emergency stop, which cancels all quotes, trades out of the position with
+which $|q|\ge0.8\,\qmax$ stops quoting the side that adds risk and moves the other to about one tick
+from the mid; and (iii) an emergency stop, which cancels all quotes, trades out of the position with
 market orders and pauses for 20 steps when wealth falls more than 150 tick-lots below its peak in the
 last 50 steps. The proposition covers all three, because emergency orders pass the same check.
 

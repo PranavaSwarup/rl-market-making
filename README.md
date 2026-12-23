@@ -8,10 +8,30 @@ The project has four parts:
 
 - **Simulator (C++20):** a limit order book with price-time priority, a latency queue, fees, and four
   market regimes: calm, volatile, toxic and out-of-distribution
-- **Controllers (Python):** fixed spread, Avellaneda-Stoikov, PPO and SAC
+- **Controllers (Python):** fixed spread, three forms of Avellaneda-Stoikov, PPO and SAC
 - **Shield (C++):** keeps inventory inside a hard limit by counting every order that could still fill,
   including orders still travelling to the exchange
 - **Experiments and paper:** 5 seeds, 5 latencies, 4 regimes; the draft is in `paper/`
+
+## Results in brief
+
+Tail loss is the average loss over the worst 5% of episodes, out of distribution, averaged over
+latencies. Units are ticks times lots.
+
+| Controller | No shield | With shield |
+|---|---|---|
+| Fixed spread | 14,219 | 2,194 |
+| Avellaneda-Stoikov + flow signal | 720 | 670 |
+| PPO | 4,998 | 1,351 |
+| SAC | 1,460 | 883 |
+
+- The shield never let inventory pass its limit of 20 lots; without it, PPO reached 234.
+- A shield that ignores orders in transit broke the limit as soon as there was latency.
+- PPO beat the tuned Avellaneda-Stoikov controllers in calm and volatile markets, and lost to them
+  under toxic flow and out of distribution.
+- All markets are simulated. No real order book data has been used yet.
+
+The full paper is [paper/main.pdf](paper/main.pdf).
 
 New to the code? Start with [docs/CODE_GUIDE.md](docs/CODE_GUIDE.md).
 

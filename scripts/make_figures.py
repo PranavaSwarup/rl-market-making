@@ -1,6 +1,7 @@
 """Draws every figure and LaTeX table in the paper from the CSV files in results/."""
 
 import json
+import re
 from pathlib import Path
 
 import matplotlib
@@ -12,7 +13,7 @@ import pandas as pd  # noqa: E402
 
 from mmrl import Simulator  # noqa: E402
 from mmrl.calibrate import load_baselines  # noqa: E402
-from mmrl.evaluate import eval_seed  # noqa: E402
+from mmrl.evaluate import cvar_loss, paired_bootstrap  # noqa: E402
 from mmrl.presets import LATENCIES, REGIMES, SEEDS, make_config  # noqa: E402
 from mmrl.train import load  # noqa: E402
 
@@ -20,14 +21,16 @@ BLUE, ORANGE, AQUA, GRAY = "#257de0", "#f47230", "#00b894", "#8a8a8a"
 INK, MUTED, GRID = "#191919", "#666666", "#e4e4e4"
 # Colour says which controller, line style says whether the shield is on.
 STYLE = {
-    "Fixed": (GRAY, "--", "s"),
-    "AS": (BLUE, "--", "o"),
-    "AS+shield": (BLUE, "-", "o"),
+    "AS": (GRAY, "--", "s"),
+    "AS-flow": (BLUE, "--", "o"),
+    "AS-flow+shield": (BLUE, "-", "o"),
     "PPO": (ORANGE, "--", "^"),
     "PPO+shield": (ORANGE, "-", "^"),
     "SAC": (AQUA, "--", "D"),
     "SAC+shield": (AQUA, "-", "D"),
 }
+LABELS = ("Fixed", "Fixed+shield", "AS", "AS+shield", "AS-stat", "AS-stat+shield", "AS-flow",
+          "AS-flow+shield", "PPO", "PPO+shield", "SAC", "SAC+shield")
 TITLES = {"calm": "Calm", "volatile": "Volatility spikes", "toxic": "Toxic bursts",
           "ood": "Out of distribution"}
 FIGURES = Path("paper/figures")
@@ -54,7 +57,7 @@ def latency_lines(ax, df, metric, labels, styles=STYLE):
     x = np.arange(len(LATENCIES))  # evenly spaced so 0, 1 and 3 do not crowd together
     for label in labels:
         g = df[df.label == label].groupby("latency")[metric]
-        mean, sd = g.mean().loc[list(LATENCIES)], g.std().loc[list(LATENCIES)]
+        mean, sd = g.mean().loc[list(LATENCIES)], g.std().fillna(0).loc[list(LATENCIES)]
         colour, line, marker = styles[label]
         ax.errorbar(x, mean, yerr=sd, color=colour, linestyle=line, marker=marker, markersize=5,
                     markeredgecolor="white", markeredgewidth=0.7, elinewidth=0.8, label=label)
@@ -67,14 +70,12 @@ def figure_latency(grid):
     for metric, ylabel, name in (("cvar95", "CVaR95 loss (tick-lots)", "cvar_latency"),
                                  ("pnl", "Mean P&L (tick-lots)", "pnl_latency")):
         fig, axes = plt.subplots(1, 4, figsize=(10.5, 2.5))
-        # Fixed is off the scale once markets turn toxic; the table carries its numbers.
         for ax, regime in zip(axes, REGIMES):
-            latency_lines(ax, grid[grid.regime == regime], metric,
-                          [s for s in STYLE if s != "Fixed"])
+            latency_lines(ax, grid[grid.regime == regime], metric, STYLE)
             ax.set_title(TITLES[regime], loc="left")
             ax.axhline(0, color=MUTED, linewidth=0.8)
         axes[0].set_ylabel(ylabel)
-        fig.legend(*axes[0].get_legend_handles_labels(), loc="lower center", ncol=6,
+        fig.legend(*axes[0].get_legend_handles_labels(), loc="lower center", ncol=7,
                    bbox_to_anchor=(0.5, -0.13))
         fig.tight_layout()
         save(fig, name)
@@ -83,12 +84,14 @@ def figure_latency(grid):
 def figure_shield(df):
     styles = {"No shield": (GRAY, "--", "s"), "Position-only": (ORANGE, "-", "^"),
               "In-flight (ours)": (BLUE, "-", "o")}
-    df = df.assign(label=df["shield"].map(dict(zip(("none", "position", "inflight"), styles))))
-    toxic = df[df.regime == "ood"]
+    names = {"none/full": "No shield", "position/hard": "Position-only",
+             "inflight/hard": "In-flight (ours)"}
+    df = df[(df.regime == "ood") & df.label.isin(names)]
+    df = df.assign(label=df.label.map(names))
     fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.4))
     for ax, metric, title in zip(axes, ("worst_inventory", "pnl", "cvar95"),
                                  ("Worst |inventory| (lots)", "Mean P&L", "CVaR95 loss")):
-        latency_lines(ax, toxic, metric, styles, styles)
+        latency_lines(ax, df, metric, styles, styles)
         ax.set_title(title, loc="left")
     axes[0].axhline(20, color=MUTED, linewidth=1.2, linestyle=(0, (5, 3)))
     axes[0].set_yscale("log")
@@ -101,28 +104,36 @@ def figure_shield(df):
 
 
 def figure_frontier(frontier, grid):
+    """Unshielded controllers only: P&L against tail loss at every analytical setting."""
     fig, axes = plt.subplots(2, 3, figsize=(7.2, 4.3))
+    kinds = {"gamma": ("AS textbook, all $\\gamma$", GRAY), "skew": ("AS stationary, all skews", BLUE)}
     for row, tau in enumerate((0, 5)):
         for ax, regime in zip(axes[row], ("calm", "toxic", "ood")):
-            pick = lambda d: d[(d.regime == regime) & (d.latency == tau)]  # noqa: E731
-            for shield, line in (("none", "--"), ("inflight", "-")):
-                d = pick(frontier[frontier.shield == shield]).copy()
-                d["gamma"] = d.controller.str[3:].astype(float)
-                m = d.groupby("gamma")[["cvar95", "pnl"]].mean()
-                ax.plot(m.cvar95, m.pnl, color=BLUE, linestyle=line, marker="o", markersize=3.5,
-                        linewidth=1.2, label="AS, all $\\gamma$" + (" + shield" if line == "-" else ""))
-            for label in ("PPO", "PPO+shield", "SAC", "SAC+shield"):
-                d = pick(grid[grid.label == label])
-                colour, line, marker = STYLE[label]
-                ax.scatter(d.cvar95.mean(), d.pnl.mean(), s=42, marker=marker, zorder=5,
-                           facecolor=colour if line == "-" else "white", edgecolor=colour,
-                           linewidth=1.4, label=label)
+            points = frontier[(frontier.regime == regime) & (frontier.latency == tau)]
+            for kind, (name, colour) in kinds.items():
+                d = points[points.label.str.startswith(kind)]
+                ax.plot(d.cvar95, d.pnl, color=colour, marker="o", markersize=3.5, linewidth=1.2,
+                        label=name)
+            for label, colour, marker in (("AS-flow", BLUE, "*"), ("PPO", ORANGE, "^"),
+                                          ("SAC", AQUA, "D")):
+                d = grid[(grid.label == label) & (grid.regime == regime) & (grid.latency == tau)]
+                ax.errorbar(d.cvar95.mean(), d.pnl.mean(), xerr=d.cvar95.std(ddof=0),
+                            yerr=d.pnl.std(ddof=0), color=colour, marker=marker,
+                            markersize=10 if marker == "*" else 6.5, markeredgecolor="white",
+                            elinewidth=0.9, linestyle="none", zorder=5, label=label)
+            # Very small risk aversion loses far more than anything else shown.
+            shown = pd.concat([points[points.label.str.startswith("skew")],
+                               grid[grid.label.isin(["PPO", "SAC", "AS-flow"])
+                                    & (grid.regime == regime) & (grid.latency == tau)]])
+            for get, setter in (("cvar95", ax.set_xlim), ("pnl", ax.set_ylim)):
+                low, high = shown[get].min(), shown[get].max()
+                setter(low - 0.12 * (high - low), high + 0.12 * (high - low))
             ax.set_title(f"{TITLES[regime]}, latency {tau}", loc="left", fontsize=8)
             if row:
-                ax.set_xlabel("CVaR95 loss")
+                ax.set_xlabel("CVaR95 loss (lower is better)")
         axes[row][0].set_ylabel("Mean P&L")
-    fig.legend(*axes[0][0].get_legend_handles_labels(), loc="lower center", ncol=6,
-               bbox_to_anchor=(0.5, -0.05), columnspacing=1.0, handletextpad=0.4)
+    fig.legend(*axes[0][0].get_legend_handles_labels(), loc="lower center", ncol=5,
+               bbox_to_anchor=(0.5, -0.05), columnspacing=1.2, handletextpad=0.4)
     fig.tight_layout()
     save(fig, "frontier")
 
@@ -138,11 +149,11 @@ def trace(policy, shield, regime, tau, seed):
 
 
 def figure_episode():
-    """One toxic episode, same market, with and without the shield."""
-    seed, tau = eval_seed(3), 5
+    """One out-of-distribution episode, chosen to show the shield at work."""
+    seed, tau = 1_000_003, 5
     policy = load("ppo", 0)
     runs = [("No shield", "none", GRAY, "--"), ("In-flight shield", "inflight", BLUE, "-")]
-    traces = [(n, trace(policy, s, "toxic", tau, seed), c, ls) for n, s, c, ls in runs]
+    traces = [(n, trace(policy, s, "ood", tau, seed), c, ls) for n, s, c, ls in runs]
     fig, axes = plt.subplots(3, 1, figsize=(3.5, 3.7), sharex=True)
     mid = traces[0][1][:, 0]
     axes[0].plot(mid - mid[0], color=INK, linewidth=1)
@@ -159,7 +170,9 @@ def figure_episode():
                                 "Inventory (lots); dashed lines mark the cap",
                                 "Wealth (tick-lots)")):
         ax.set_title(title, loc="left", fontsize=8)
-    axes[1].legend(loc="best", fontsize=7)
+    axes[1].set_yscale("symlog", linthresh=20)
+    axes[1].set_yticks([-100, -20, 0, 20, 100], ["-100", "-20", "0", "20", "100"])
+    axes[2].legend(*axes[1].get_legend_handles_labels(), loc="best", fontsize=7)
     axes[2].set_xlabel("Step")
     fig.tight_layout()
     save(fig, "episode")
@@ -174,9 +187,9 @@ def figure_policy():
         base[7], base[14] = 0.5, tau / 10  # half the episode left
         obs = np.repeat(base[None], len(q), 0)
         obs[:, 6] = q / 20
-        stoikov = np.clip(load_baselines()["as"](obs), 0.5, None)
+        stoikov = np.clip(load_baselines()["as_stationary"](obs), 0.5, None)
         learned = np.clip(np.stack([load("ppo", s)(obs) for s in SEEDS]), 0.5, None)
-        ax.plot(q, stoikov[:, 1], color=BLUE, label="AS")
+        ax.plot(q, stoikov[:, 1], color=BLUE, label="AS-stat")
         ax.plot(q, -stoikov[:, 0], color=BLUE)
         ax.plot(q, learned[..., 1].mean(0), color=ORANGE, label="PPO")
         ax.plot(q, -learned[..., 0].mean(0), color=ORANGE)
@@ -185,7 +198,7 @@ def figure_policy():
         ax.set_xlabel("Inventory (lots)")
         ax.set_ylim(-8, 8)
     axes[0].set_ylabel("Quote minus mid (ticks)")
-    axes[0].legend(fontsize=7, loc="upper right")
+    axes[1].legend(fontsize=7, loc="lower left")
     fig.tight_layout()
     save(fig, "policy")
 
@@ -206,53 +219,102 @@ def figure_learning():
                                 color=colour, alpha=0.12, linewidth=0)
         ax.set_title(algorithm.upper(), loc="left")
         ax.set_xlabel("Training steps (millions)")
-        ax.set_ylim(-600, 300)
+        ax.set_ylim(-60, 220)
         ax.legend()
     axes[0].set_ylabel("Training P&L per episode")
     fig.tight_layout()
     save(fig, "learning")
 
 
-def pm(values, digits=0):
-    return f"{values.mean():.{digits}f}\\,$\\pm$\\,{values.std():.{digits}f}"
-
-
 def write_table(name, header, rows, columns):
     TABLES.mkdir(parents=True, exist_ok=True)
-    body = "\n".join(r if r.startswith("\\") else r + r" \\" for r in rows)
+    # A hyphen before a digit is a minus sign.
+    rows = [r if r.startswith("\\") else re.sub(r"(?<=[ \[{])-(?=\d)", "$-$", r) + r" \\"
+            for r in rows]
+    body = "\n".join(rows)
     (TABLES / f"{name}.tex").write_text(
         f"\\begin{{tabular}}{{{columns}}}\n\\toprule\n{header} \\\\\n\\midrule\n{body}\n"
         "\\bottomrule\n\\end{tabular}\n")
 
 
 def table_main(grid):
-    """Mean over latencies would hide the story, so show no latency and 5 steps."""
+    cells = [(r, tau) for r in REGIMES for tau in (0, 5)]
     rows = []
-    for regime in REGIMES:
-        rows.append(f"\\multicolumn{{9}}{{l}}{{\\textit{{{TITLES[regime]}}}}} \\\\")
-        for label in STYLE:
-            cells = [label]
-            for tau in (0, 5):
-                d = grid[(grid.regime == regime) & (grid.latency == tau) & (grid.label == label)]
-                cells += [pm(d.pnl), pm(d.cvar95), pm(d.mean_abs_inventory, 1),
-                          f"{100 * d.violation_rate.mean():.1f}"]
-            rows.append(" & ".join(cells))
-        rows.append("\\addlinespace")
-    header = (r" & \multicolumn{4}{c}{Latency 0} & \multicolumn{4}{c}{Latency 5} \\"
-              "\n\\cmidrule(lr){2-5}\\cmidrule(lr){6-9}\n"
-              r"Controller & P\&L & CVaR95 & $E|q|$ & Viol.\,\% & P\&L & CVaR95 & $E|q|$ & Viol.\,\%")
-    write_table("main", header, rows[:-1], "lrrrrrrrr")
+    for label in LABELS:
+        line = [label]
+        for regime, tau in cells:
+            d = grid[(grid.label == label) & (grid.regime == regime) & (grid.latency == tau)]
+            line += [f"{d.pnl.mean():.0f}", f"{d.cvar95.mean():.0f}"]
+        rows.append(" & ".join(line))
+        if label.endswith("+shield") and label != LABELS[-1]:
+            rows.append("\\addlinespace[2pt]")
+    regimes = " & ".join(f"\\multicolumn{{4}}{{c}}{{{TITLES[r]}}}" for r in REGIMES)
+    lat = " & ".join(f"\\multicolumn{{2}}{{c}}{{$\\tau={tau}$}}" for _, tau in cells)
+    rules = "".join(f"\\cmidrule(lr){{{2 + 4 * i}-{5 + 4 * i}}}" for i in range(4))
+    header = (f" & {regimes} \\\\\n{rules}\n & {lat} \\\\\nController"
+              + r" & P\&L & CVaR" * len(cells))
+    write_table("main", header, rows, "l" + "rr" * len(cells))
+
+
+def table_comparisons(grid):
+    """Paired differences averaged over the five latencies, with bootstrap intervals."""
+    pnl = np.load("results/grid_pnl.npz")["pnl"]
+
+    def block(label, regime):  # (training seeds, latencies, episodes)
+        d = grid[(grid.label == label) & (grid.regime == regime)]
+        return np.stack([pnl[d[d.seed == s].sort_values("latency").index]
+                         for s in sorted(d.seed.unique())])
+
+    pairs = [("AS-stat", "AS"), ("PPO", "AS-flow"), ("SAC", "AS-flow"),
+             ("PPO+shield", "AS-flow+shield"), ("SAC+shield", "AS-flow+shield"),
+             ("AS-flow+shield", "AS-flow"), ("PPO+shield", "PPO"), ("SAC+shield", "SAC")]
+    rows, records = [], []
+    for a, b in pairs:
+        line = [f"{a} vs {b}"]
+        for metric, statistic, sign in (("P&L", np.mean, 1),
+                                        ("CVaR", lambda x: np.mean(cvar_loss(x)), -1)):
+            for regime in REGIMES:
+                point, low, high = paired_bootstrap(block(a, regime), block(b, regime), statistic)
+                clear = "better" if min(sign * low, sign * high) > 0 else (
+                    "worse" if max(sign * low, sign * high) < 0 else "unclear")
+                records.append(dict(a=a, b=b, metric=metric, regime=regime, difference=point,
+                                    low=low, high=high, verdict=clear))
+                text = f"{point:+.0f} [{low:.0f}, {high:.0f}]"
+                line.append(f"\\textbf{{{text}}}" if clear == "better" else
+                            f"\\textit{{{text}}}" if clear == "worse" else text)
+        rows += [" & ".join([line[0], r"P\&L"] + line[1:5]), " & ".join(["", "CVaR"] + line[5:]),
+                 "\\addlinespace[2pt]"]
+    pd.DataFrame(records).to_csv("results/comparisons.csv", index=False)
+    header = " & & " + " & ".join(TITLES[r] for r in REGIMES)
+    write_table("comparisons", header, rows[:-1], "llrrrr")
+
+
+def table_shield(df):
+    names = {"none/full": "No shield", "position/hard": "Position-only, hard check",
+             "inflight/hard": "In-flight, hard check", "position/full": "Position-only, full",
+             "inflight/full": "In-flight, full"}
+    rows = []
+    for key, name in names.items():
+        line = [name]
+        for tau in (5, 10):
+            d = df[(df.label == key) & (df.regime == "ood") & (df.latency == tau)]
+            line += [f"{d.worst_inventory.max():.0f}", f"{100 * d.violation_rate.mean():.2f}",
+                     f"{d.cvar95.mean():.0f}"]
+        rows.append(" & ".join(line))
+    header = (" & " + " & ".join(f"\\multicolumn{{3}}{{c}}{{$\\tau={t}$}}" for t in (5, 10))
+              + " \\\\\n" + r"Shield" + r" & $\max|q|$ & Viol.\,\% & CVaR" * 2)
+    write_table("shield", header, rows, "l" + "rrr" * 2)
 
 
 def table_policy_ablation(df):
     names = {"ppo": "PPO (full)", "ppo_blind": "Latency-blind", "ppo_nominal": "Calm-trained"}
     rows = []
     for key, name in names.items():
-        cells = [name]
+        line = [name]
         for regime, tau in (("calm", 0), ("toxic", 0), ("toxic", 5), ("ood", 5)):
             d = df[(df.controller == key) & (df.regime == regime) & (df.latency == tau)]
-            cells += [f"{d.pnl.mean():.0f}", f"{d.cvar95.mean():.0f}"]
-        rows.append(" & ".join(cells))
+            line += [f"{d.pnl.mean():.0f}", f"{d.cvar95.mean():.0f}"]
+        rows.append(" & ".join(line))
     header = (r" & \multicolumn{2}{c}{Calm, 0} & \multicolumn{2}{c}{Toxic, 0} & "
               r"\multicolumn{2}{c}{Toxic, 5} & \multicolumn{2}{c}{OOD, 5} \\" "\n"
               r"Policy & P\&L & CVaR & P\&L & CVaR & P\&L & CVaR & P\&L & CVaR")
@@ -262,15 +324,39 @@ def table_policy_ablation(df):
 def table_nse(df):
     rows = []
     for label in df.label.unique():
-        cells = [label.replace("&", "\\&")]
+        line = [label]
         for regime in ("calm", "volatile", "toxic"):
             d = df[(df.label == label) & (df.regime == regime) & (df.latency == 0)]
-            cells += [pm(d.pnl), f"{d.maker_lots.mean():.0f}"]
-        rows.append(" & ".join(cells))
+            line += [f"{d.pnl.mean():.0f}", f"{d.maker_lots.mean():.0f}"]
+        rows.append(" & ".join(line))
     header = (r" & \multicolumn{2}{c}{Calm} & \multicolumn{2}{c}{Volatile} & "
               r"\multicolumn{2}{c}{Toxic} \\" "\n"
               r"Controller & P\&L & Lots & P\&L & Lots & P\&L & Lots")
     write_table("nse", header, rows, "lrrrrrr")
+
+
+def numbers():
+    """Constants quoted in the text, so the prose cannot drift from the results."""
+    cal = json.loads(Path("results/calibration.json").read_text())
+    bench = json.loads(Path("results/benchmark.json").read_text())
+    none, shield = cal["none"], cal["inflight"]
+    macros = {
+        "numSteps": f"{bench['steps_per_second'] / 1000:.0f}{{,}}000",
+        "numNs": f"{bench['ns_per_step'] / 1000:.1f}",
+        "numOps": f"{bench['book_ops_per_second'] / 1e6:.1f}",
+        "calSigma": f"{cal['market']['sigma']:.3f}", "calK": f"{cal['market']['k']:.2f}",
+        "calGammaNone": none["as_textbook"]["gamma"],
+        "calGammaShield": shield["as_textbook"]["gamma"],
+        "calOffset": none["fixed"]["offset"],
+        "calStatGamma": none["as_stationary"]["gamma"], "calStatSkew": none["as_stationary"]["skew"],
+        "calFlowGamma": none["as_flow"]["gamma"], "calFlowSkew": none["as_flow"]["skew"],
+        "calFlowFlow": none["as_flow"]["flow_skew"],
+        "calStatSkewShield": shield["as_stationary"]["skew"],
+        "calFlowSkewShield": shield["as_flow"]["skew"],
+        "calFlowFlowShield": shield["as_flow"]["flow_skew"],
+    }
+    Path("paper/numbers.tex").write_text(
+        "".join(f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in macros.items()))
 
 
 def main():
@@ -282,7 +368,10 @@ def main():
     figure_episode()
     figure_policy()
     figure_learning()
+    numbers()
     table_main(grid)
+    table_comparisons(grid)
+    table_shield(read("shield_ablation"))
     table_policy_ablation(read("policy_ablation"))
     table_nse(read("nse"))
     print(json.dumps(sorted(p.name for p in FIGURES.glob("*.pdf"))))

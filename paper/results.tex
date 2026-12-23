@@ -1,0 +1,173 @@
+\section{Experiments}
+\subsection{Protocol}
+Every controller runs on the same 1{,}000 test episodes per market, drawn from seeds never used for
+training or tuning. We report mean P\&L, the \emph{95\% CVaR loss} (the average loss over the worst 5\%
+of episodes \cite{rockafellar2000}; lower is better, and a negative value means that even those
+episodes made money on average), inventory, and the share of steps spent above the cap. For learned
+agents we average over five training seeds. Differences in Table~\ref{tab:comparisons} are paired by
+episode, and their 95\% bootstrap intervals resample both training seeds and episodes. We do not
+correct for multiple comparisons.
+
+\begin{table*}[t]
+\centering\scriptsize
+\setlength{\tabcolsep}{3.1pt}
+\caption{Mean P\&L and 95\% CVaR loss in tick-lots, without latency and at five steps. CVaR is a loss:
+lower is better. Learned agents are averaged over five training seeds.}
+\label{tab:main}
+\input{tables/main}
+\end{table*}
+
+\begin{table*}[t]
+\centering\footnotesize
+\caption{Paired differences (first minus second) averaged over the five latencies, with 95\% bootstrap
+intervals. Bold: the first controller is better. Italic: it is worse. Plain: the interval includes zero.}
+\label{tab:comparisons}
+\input{tables/comparisons}
+\end{table*}
+
+\begin{figure*}[t]
+\centering\includegraphics[width=\textwidth]{cvar_latency}
+\caption{Tail loss against latency. Colour shows the controller; solid lines have the shield. Error
+bars are one standard deviation over training seeds. Vertical scales differ between panels.}
+\label{fig:cvar}
+\end{figure*}
+
+\subsection{Where analytical control breaks}
+Latency hurts every controller in every regime (Fig.~\ref{fig:cvar}, Table~\ref{tab:main}). The
+damage is largest when flow is toxic. AS-flow earns 238 tick-lots per episode in the toxic regime
+without latency and loses 104 at ten steps, because its stale quotes are hit before they can be
+withdrawn.
+
+The first AS assumption to fail is not one we set out to break. The textbook formula scales inventory
+aversion with the time left, so over 1{,}000 steps it is far too timid early and careless late. Fixing
+that horizon to a constant (AS-stat) improves P\&L and CVaR in all four regimes
+(Table~\ref{tab:comparisons}). Had we compared RL with the textbook form alone, the learned agents
+would have looked much stronger than they are.
+
+\subsection{Does learning help?}
+Partly. Averaged over latencies, PPO earns more than AS-flow in calm ($+35$) and volatile ($+40$)
+markets and has a lower tail loss in both. (The shielded fixed spread earns more still in these two
+regimes, but with a higher tail loss.) Under toxic flow the order reverses: PPO earns 58 less and
+its CVaR loss is 504 higher. Out of distribution, unshielded PPO is far worse. SAC trails AS-flow in
+every regime on average, with one exception at the extreme: out of distribution at ten steps,
+SAC+shield has the lowest tail loss of all controllers (1{,}348 against 1{,}738 for AS-flow+shield).
+
+Figure~\ref{fig:frontier} puts this in context by drawing the analytical models at \emph{every}
+setting. In calm markets PPO lies close to the AS-stat curve, and less inventory-averse settings of
+AS-stat match or exceed it. PPO's calm-market advantage is therefore a different point on much the
+same trade-off, not a new capability.
+
+Figure~\ref{fig:policy} suggests why PPO fails under stress. It learns the right qualitative rule,
+to shift quotes against inventory, but the shift saturates. AS-stat stops quoting the risk-increasing
+side after about three lots; PPO keeps offering five or six ticks away, and a sustained sweep reaches
+those quotes. Such inventories are rare in training, so there is little signal to correct it.
+
+\begin{figure*}[t]
+\centering\includegraphics[width=0.8\textwidth]{frontier}
+\caption{Mean P\&L against tail loss, no shield. Up and to the left is better. Lines trace the
+analytical models over all tuning values; extreme settings fall outside the panels.}
+\label{fig:frontier}
+\end{figure*}
+
+\begin{figure}[t]
+\centering\includegraphics[width=0.92\columnwidth]{policy}
+\caption{Quotes against inventory in a calm market with half the episode left. PPO (mean of five
+seeds) stops widening; AS-stat leaves the market on the risky side.}
+\label{fig:policy}
+\end{figure}
+
+\subsection{What the shield buys}
+\begin{table}[t]
+\centering\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\caption{Shield ablation: one set of PPO policies, trained without a shield and tested behind five
+shields, out of distribution. The cap is 20. Rates are rounded, so 0.00 can hide rare breaches.}
+\label{tab:shield}
+\input{tables/shield}
+\end{table}
+
+\begin{figure}[t]
+\centering\includegraphics[width=0.95\columnwidth]{episode}
+\caption{One out-of-distribution episode at latency 5, chosen to show the shield at work, with the
+same PPO policy with and without it. The inventory axis is logarithmic beyond the cap.}
+\label{fig:episode}
+\end{figure}
+
+\textbf{The bound holds.} No in-flight-shielded controller exceeded 20 lots in any test episode, as
+the proposition requires. Unshielded PPO reached 234.
+
+\textbf{The in-flight term matters, mostly for the guarantee.} With only the hard check active, the
+position-only shield is safe without latency but reaches 25 lots at five steps and 30 at ten, and
+spends 8.7\% of steps over the cap at ten (Table~\ref{tab:shield}). Counting in-flight orders removes
+every breach and lowers CVaR from 3{,}952 to 3{,}395. With the soft zone and emergency stop also
+active, the two shields differ much less (2{,}490 against 2{,}427), since those layers already keep
+inventory away from the cap. The in-flight term turns ``usually safe'' into ``always safe''; most of
+the reduction in average tail loss comes from the other layers.
+
+\textbf{The shield rescues weak controllers and leaves strong ones alone.} It cuts PPO's CVaR loss by
+275 in toxic markets and 3{,}647 out of distribution, with no measurable effect in calm or volatile
+ones (Table~\ref{tab:comparisons}). SAC trained with the shield is better on nearly every measure.
+AS-stat and AS-flow rarely approach the cap, so for them the shield changes little. It bounds
+inventory, not losses: out of distribution at five steps, every controller still loses money.
+
+\subsection{Ablations}
+\begin{table}[t]
+\centering\scriptsize
+\setlength{\tabcolsep}{3pt}
+\caption{Policy ablations without a shield. Column heads give regime and latency.}
+\label{tab:policy}
+\input{tables/policy_ablation}
+\end{table}
+\textbf{Seeing the delay.} Hiding the six latency features changes little and in no consistent
+direction (Table~\ref{tab:policy}). Despite the design of the observation, we cannot claim that these
+agents use latency information effectively.
+
+\textbf{Varied training markets.} A PPO agent trained only on calm, zero-latency markets does better
+there (350 against 302) and much worse under stress, with a CVaR loss of 1{,}523 against 876 in toxic
+markets at five steps. This is the simulation-to-reality gap in miniature, and randomised training
+narrows it.
+
+\textbf{A hint in the book.} In our toxic regime background makers thin the threatened side slightly
+before the price moves, a cue that only learned agents observe. Removing it leaves the ranking of
+controllers unchanged.
+
+\subsection{Indian transaction costs}
+\begin{table}[t]
+\centering\scriptsize
+\setlength{\tabcolsep}{4pt}
+\caption{National Stock Exchange costs, zero latency, shield on. Lots are traded per episode.}
+\label{tab:nse}
+\input{tables/nse}
+\end{table}
+For a share priced at Rs~1{,}500 with a tick of Rs~0.10 \cite{nse2025tick}, the 0.025\% securities
+transaction tax on intraday sales \cite{nse2026stt} equals 3.75 ticks, and exchange charges
+\cite{nse2026fees} add about 0.46 ticks per side. A round trip thus costs about 4.7 ticks before
+brokerage and other levies, while background quotes in our market stand about four ticks apart.
+Agents trained with the default fees lose heavily (Table~\ref{tab:nse}). When retrained or retuned for
+these costs, every controller ends up trading almost nothing. In this simulator, passive market making
+in Indian cash equities does not pay at these rates.
+
+\section{Discussion and Limitations}
+\textbf{Answer to the research question.} Shielding answers yes: it bounds inventory at every latency we
+tested and sharply reduces tail loss for the learned agents and the fixed spread. Learning answers only in part: shielded RL beats the
+textbook AS controller on many measures, but not a carefully tuned stationary variant under stress.
+
+\textbf{Limits.} All results come from a synthetic market that we designed, and no real order book
+data were used; replay of historical data is the most important next step. The agent's trades use up
+liquidity but do not move the hidden price. Latency is constant within an episode and applies only to
+orders, not to market data. Informed bursts are stylised, with a constant drift. An unshielded
+position larger than the visible book is closed at a fixed distance from the best price, which
+\emph{understates} the cost of extreme inventory. We tuned PPO and SAC by hand with a small number of
+pilot runs, and SAC had one eighth of PPO's environment steps, so neither result is an upper limit on
+what the algorithms can do. Counting both the old and the new quote during a replacement also makes
+the shield conservative near the cap.
+
+\textbf{Future work.} Learning a correction on top of AS-flow, a risk-sensitive objective in place of
+the quadratic penalty, recurrent policies that infer latency, and a reachability-based shield that
+credits cancellations already in flight.
+
+\section{Conclusion}
+Treating a market maker as a robot with a slow actuator leads to a simple safety rule: count every
+order that can still fill. That rule gives a provable inventory bound, costs nothing measurable in
+calm markets, and removed about three quarters of PPO's tail loss in markets it was not trained for. The same experiments show that a tuned analytical controller is still the one to beat under toxic
+flow.
