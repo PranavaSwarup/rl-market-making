@@ -1,0 +1,21 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "pybind11>=2.13"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "mmrl"
+version = "0.1.0"
+description = "Latency-aware, safety-shielded reinforcement learning for market making"
+requires-python = ">=3.10"
+dependencies = ["numpy", "gymnasium>=1.0", "stable-baselines3>=2.4", "torch"]
+
+[project.optional-dependencies]
+dev = ["pytest", "pandas", "matplotlib", "scipy"]
+
+[tool.scikit-build]
+wheel.packages = ["mmrl"]
+cmake.define.MMRL_PYTHON = "ON"
+cmake.define.MMRL_TESTS = "OFF"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
