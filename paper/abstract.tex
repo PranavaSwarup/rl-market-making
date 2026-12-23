@@ -10,6 +10,7 @@ out-of-distribution markets at no measurable cost in calm ones. A naive shield t
 current inventory broke the limit once latency was present. Learning itself gave a mixed result. PPO
 beat the tuned AS controllers in calm and volatile markets but lost to them under toxic flow
 and out of distribution, where a stationary form of AS with a simple order-flow signal was the
-strongest controller at most latencies. In this setting the shield is what makes the learned policies
+strongest controller at most latencies. Replayed without retraining on one real Nasdaq day, the
+learned agents lost money and no controller earned a reliable profit, but the inventory bound held. In this setting the shield is what makes the learned policies
 usable, and a well-tuned analytical baseline remains hard to beat.
 \end{abstract}

@@ -335,6 +335,25 @@ def table_nse(df):
     write_table("nse", header, rows, "lrrrrrr")
 
 
+def table_replay(df):
+    """Zero-shot replay of one real day. Intervals resample the test windows."""
+    windows = df.groupby(["label", "latency", "window"]).pnl.mean()
+    rows = []
+    for label in ("Fixed", "Fixed+shield", "AS", "AS-stat", "AS-flow", "PPO", "PPO+shield", "SAC",
+                  "SAC+shield"):
+        line = [label]
+        for tau in (0, 5, 10):
+            x = windows.loc[(label, tau)].to_numpy()
+            draws = np.random.default_rng(0).integers(0, len(x), (5000, len(x)))
+            low, high = np.percentile(x[draws].mean(1), (2.5, 97.5))
+            line.append(f"{round(x.mean())} [{low:.0f}, {high:.0f}]")
+        worst = df[(df.label == label) & (df.latency == 10)].max_abs_inventory.max()
+        rows.append(" & ".join([*line, f"{worst:.0f}"]))
+    header = (r" & \multicolumn{3}{c}{Mean P\&L per window} & $\max|q|$ \\" "\n"
+              r"Controller & $\tau=0$ & $\tau=5$ & $\tau=10$ & $\tau=10$")
+    write_table("replay", header, rows, "lrrrr")
+
+
 def numbers():
     """Constants quoted in the text, so the prose cannot drift from the results."""
     cal = json.loads(Path("results/calibration.json").read_text())
@@ -374,6 +393,7 @@ def main():
     table_shield(read("shield_ablation"))
     table_policy_ablation(read("policy_ablation"))
     table_nse(read("nse"))
+    table_replay(read("replay"))
     print(json.dumps(sorted(p.name for p in FIGURES.glob("*.pdf"))))
 
 

@@ -42,7 +42,8 @@ class Simulator {
 public:
     explicit Simulator(const Config& config, std::uint64_t seed = 0) { reset(config, seed); }
 
-    void reset(const Config& config, std::uint64_t seed);
+    void reset(const Config& config, std::uint64_t seed,
+               std::shared_ptr<const Tape> tape = nullptr, std::size_t start = 0);
 
     struct Result {
         double reward;

@@ -1,6 +1,7 @@
 // The world outside the agent: a hidden efficient price, background market
 // makers who quote around it, noise traders, and informed ("toxic") traders.
 #pragma once
+#include <memory>
 #include <vector>
 
 #include "mm/config.hpp"
@@ -15,9 +16,27 @@ struct MarketOrder {
     bool informed;
 };
 
+// A recorded market for historical replay. Step i holds the book as it stood at
+// the start of the step and the market orders that arrived during it.
+struct Tape {
+    struct Level {
+        Side side;
+        Price price;
+        Qty qty;
+    };
+    struct Step {
+        std::vector<Level> levels;
+        std::vector<MarketOrder> orders;
+    };
+    std::vector<Step> steps;
+};
+
 class Market {
 public:
-    void reset(const Config& config, std::uint64_t seed);
+    // With a tape, the recorded book and orders starting at `start` replace the
+    // simulated ones; steps start+1 .. start+horizon must exist.
+    void reset(const Config& config, std::uint64_t seed,
+               std::shared_ptr<const Tape> tape = nullptr, std::size_t start = 0);
 
     // Moves the hidden price one step and draws this step's market orders. These
     // draws never depend on the agent, so two controllers run with the same seed
@@ -42,12 +61,15 @@ public:
     void reseed_future(std::uint64_t seed);
 
 private:
+    void show_recorded_book(OrderBook& book, std::vector<Fill>& fills);
     void quote_side(OrderBook& book, Side side, double refill, std::vector<Fill>& fills);
     void cancel_stale(OrderBook& book, Side side);
     Price best_quote(Side side) const;
     int target_depth(Side side) const;
 
     Config c_;
+    std::shared_ptr<const Tape> tape_;
+    std::size_t start_ = 0;
     Rng rng_;           // price path and order arrivals
     Rng book_rng_;      // refills; reseeded every step, see refresh_book
     std::uint64_t seed_ = 0;

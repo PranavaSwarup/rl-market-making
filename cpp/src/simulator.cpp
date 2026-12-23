@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace mm {
 
-void Simulator::reset(const Config& config, std::uint64_t seed) {
+void Simulator::reset(const Config& config, std::uint64_t seed, std::shared_ptr<const Tape> tape,
+                      std::size_t start) {
     c_ = config;
     book_.clear();
     in_flight_.clear();
@@ -26,7 +28,7 @@ void Simulator::reset(const Config& config, std::uint64_t seed) {
     maker_lots_ = taker_lots_ = toxic_lots_ = markout_lots_ = 0;
     capture_sum_ = markout_sum_ = 0;
 
-    market_.reset(c_, seed);
+    market_.reset(c_, seed, std::move(tape), start);
     market_.open_book(book_, fills_);
     fills_.clear();
     mid_ = compute_mid();

@@ -24,6 +24,19 @@ public:
         }
     }
 
+    // Replay: one episode per start position on a recorded tape. Evaluation only.
+    VecSimulator(const Config& config, std::shared_ptr<const Tape> tape,
+                 const std::vector<std::size_t>& starts)
+        : configs_{config}, auto_reset_(false) {
+        for (const std::size_t start : starts) {
+            pickers_.emplace_back(0);
+            sims_.emplace_back(config, 0);
+            sims_.back().reset(config, 0, tape, start);
+            finished_.push_back(false);
+            last_stats_.push_back({});
+        }
+    }
+
     int size() const { return static_cast<int>(sims_.size()); }
 
     // actions: n x 2 offsets. obs, final_obs: n x kObsDim. final_obs holds the last

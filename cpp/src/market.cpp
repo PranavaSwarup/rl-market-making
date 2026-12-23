@@ -11,8 +11,11 @@ constexpr double kStartPrice = 10'000.0;
 constexpr std::uint64_t kBookStream = 0xB00C;
 }  // namespace
 
-void Market::reset(const Config& config, std::uint64_t seed) {
+void Market::reset(const Config& config, std::uint64_t seed, std::shared_ptr<const Tape> tape,
+                   std::size_t start) {
     c_ = config;
+    tape_ = std::move(tape);
+    start_ = start;
     seed_ = seed;
     rng_.reseed(seed);
     step_ = 0;
@@ -29,6 +32,10 @@ void Market::reseed_future(std::uint64_t seed) {
 
 void Market::advance() {
     ++step_;
+    if (tape_) {
+        orders_ = tape_->steps.at(start_ + static_cast<std::size_t>(step_)).orders;
+        return;
+    }
     orders_.clear();
 
     if (spike_left_ > 0) --spike_left_;
@@ -101,7 +108,29 @@ void Market::quote_side(OrderBook& book, Side side, double refill, std::vector<F
     }
 }
 
+// Sets the background quantity at every price to the recorded one. The agent's
+// orders stay where they are, and a recorded quote that crosses one trades with it.
+void Market::show_recorded_book(OrderBook& book, std::vector<Fill>& fills) {
+    const auto& levels = tape_->steps.at(start_ + static_cast<std::size_t>(step_)).levels;
+    const auto recorded = [&](Side side, Price price) {
+        for (const Tape::Level& l : levels)
+            if (l.side == side && l.price == price) return l.qty;
+        return Qty{0};
+    };
+    for (const Side side : {Side::Buy, Side::Sell}) {
+        for (const Price p : book.background_prices(side)) {
+            const Qty excess = book.depth(side, p, Owner::Background) - recorded(side, p);
+            if (excess > 0) book.cancel_background(side, p, excess);
+        }
+    }
+    for (const Tape::Level& l : levels) {
+        const Qty missing = l.qty - book.depth(l.side, l.price, Owner::Background);
+        if (missing > 0) book.add_limit(l.side, l.price, missing, Owner::Background, fills);
+    }
+}
+
 void Market::refresh_book(OrderBook& book, std::vector<Fill>& fills) {
+    if (tape_) return show_recorded_book(book, fills);
     // How many refill draws are used depends on the agent's trades. Reseeding from
     // (seed, step) stops that from shifting the randomness of later steps.
     book_rng_.reseed(mix(seed_ ^ kBookStream, static_cast<std::uint64_t>(step_)));
@@ -113,6 +142,7 @@ void Market::refresh_book(OrderBook& book, std::vector<Fill>& fills) {
 }
 
 void Market::open_book(OrderBook& book, std::vector<Fill>& fills) {
+    if (tape_) return show_recorded_book(book, fills);
     book_rng_.reseed(mix(seed_ ^ kBookStream, 0));
     quote_side(book, Side::Buy, 2.0, fills);
     quote_side(book, Side::Sell, 2.0, fills);

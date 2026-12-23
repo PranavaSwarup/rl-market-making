@@ -14,6 +14,7 @@ Read the code in this order. Each row builds on the one before it.
 | 8 | `mmrl/controllers.py` | Fixed spread and three forms of Avellaneda-Stoikov | What gamma does to the quotes, and why the stationary form does better |
 | 9 | `mmrl/train.py` | PPO and SAC training | The seven variants and what each one tests |
 | 10 | `mmrl/evaluate.py`, `scripts/run_experiments.py` | Held-out testing | Why every controller sees the same markets |
+| 11 | `mmrl/replay.py`, `scripts/run_replay.py` | The test on a real trading day | How real prices and sizes are rescaled, and why no step can see the future |
 
 ## One step of the simulator
 

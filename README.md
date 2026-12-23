@@ -29,7 +29,9 @@ latencies. Units are ticks times lots.
 - A shield that ignores orders in transit broke the limit as soon as there was latency.
 - PPO beat the tuned Avellaneda-Stoikov controllers in calm and volatile markets, and lost to them
   under toxic flow and out of distribution.
-- All markets are simulated. No real order book data has been used yet.
+- On one real day (Amazon, Nasdaq, 21 June 2012), with no retraining, the learned agents lost money
+  and no controller made a reliable profit. The inventory limit still held.
+- Everything else is simulated.
 
 The full paper is [paper/main.pdf](paper/main.pdf).
 
@@ -73,6 +75,13 @@ cd paper && pdflatex main && bibtex main && pdflatex main && pdflatex main
 
 ```
 python -m mmrl.train ppo_shield 0
+```
+
+The real-data test needs a free sample from [LOBSTER](https://lobsterdata.com), which is not included
+here. Download the level-5 Amazon files, then run:
+
+```
+python scripts/run_replay.py --data path/to/folder
 ```
 
 ## Try it

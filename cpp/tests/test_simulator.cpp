@@ -246,3 +246,51 @@ TEST(RollingDrawdown, MatchesHandExample) {
     const double expected[] = {0, 0, 6, 3, 4, 4};  // window of 3 steps
     for (int i = 0; i < 6; ++i) EXPECT_DOUBLE_EQ(d.update(wealth[i], 3), expected[i]) << i;
 }
+
+// Hand-made tape: the book falls by 3 ticks on step 2 while the agent's bid is late.
+TEST(Replay, StaleBidIsHitWhenTheRecordedBookFalls) {
+    auto tape = std::make_shared<Tape>();
+    const auto book = [](Price bid, Price ask) {
+        return std::vector<Tape::Level>{{Side::Buy, bid, 5}, {Side::Sell, ask, 5}};
+    };
+    tape->steps = {{book(100, 104), {}},
+                   {book(100, 104), {{Side::Sell, 2, false}}},
+                   {book(96, 100), {}},
+                   {book(96, 100), {}}};
+    Config c = quiet();
+    c.horizon = 3;
+    Simulator sim(c, 0);
+    sim.reset(c, 0, tape, 0);
+    EXPECT_DOUBLE_EQ(sim.mid(), 102);
+    sim.step(1.0, kNoQuote);  // bid 101, best in the book: the recorded seller hits it
+    EXPECT_EQ(sim.inventory(), 1);
+    EXPECT_DOUBLE_EQ(sim.cash(), -101 - c.maker_fee);
+    sim.step(1.0, kNoQuote);  // bids 101 again; the recorded ask drops to 100 and trades
+    EXPECT_EQ(sim.inventory(), 2);
+    EXPECT_DOUBLE_EQ(sim.mid(), 98);
+    EXPECT_TRUE(sim.step(kNoQuote, kNoQuote).done);
+    EXPECT_NEAR(sim.wealth(), 2 * (96 - 101) - 2 * c.maker_fee - 2 * c.taker_fee, 1e-9);
+}
+
+TEST(Replay, BookMatchesTheRecordingWithoutAnAgent) {
+    auto tape = std::make_shared<Tape>();
+    Rng rng(3);
+    for (int i = 0; i < 60; ++i) {
+        const Price bid = 100 + static_cast<Price>(rng.uniform() * 9);
+        tape->steps.push_back({{{Side::Buy, bid, 1 + static_cast<Qty>(rng.uniform() * 9)},
+                                {Side::Sell, bid + 2, 1 + static_cast<Qty>(rng.uniform() * 9)}},
+                               {}});
+    }
+    Config c = quiet();
+    c.horizon = 50;
+    Simulator sim(c, 0);
+    sim.reset(c, 0, tape, 5);
+    for (std::size_t i = 6; i < 50; ++i) {
+        sim.step(kNoQuote, kNoQuote);
+        ASSERT_TRUE(sim.book().consistent());
+        for (const auto& l : tape->steps[i].levels)
+            ASSERT_EQ(sim.book().depth(l.side, l.price, Owner::Background), l.qty);
+        ASSERT_GE(sim.book().order_count(), 2u);
+        ASSERT_EQ(sim.book().best(Side::Buy), tape->steps[i].levels[0].price);
+    }
+}

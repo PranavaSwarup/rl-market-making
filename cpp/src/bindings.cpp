@@ -92,7 +92,12 @@ PYBIND11_MODULE(_core, m) {
 
     py::class_<Simulator>(m, "Simulator")
         .def(py::init<const Config&, std::uint64_t>(), py::arg("config"), py::arg("seed") = 0)
-        .def("reset", &Simulator::reset)
+        .def("reset", [](Simulator& s, const Config& c, std::uint64_t seed) { s.reset(c, seed); })
+        .def("replay",
+             [](Simulator& s, const Config& c, std::shared_ptr<Tape> tape, std::size_t start) {
+                 s.reset(c, 0, std::move(tape), start);
+             },
+             py::arg("config"), py::arg("tape"), py::arg("start") = 0)
         .def("step",
              [](Simulator& s, double bid, double ask) {
                  const auto r = s.step(bid, ask);
@@ -121,9 +126,24 @@ PYBIND11_MODULE(_core, m) {
         .def_property_readonly("book_consistent",
                                [](const Simulator& s) { return s.book().consistent(); });
 
+    py::class_<Tape, std::shared_ptr<Tape>>(m, "Tape")
+        .def(py::init<>())
+        .def("append",
+             [](Tape& tape, const std::vector<std::tuple<Side, Price, Qty>>& levels,
+                const std::vector<std::pair<Side, Qty>>& orders) {
+                 Tape::Step step;
+                 for (const auto& [side, price, qty] : levels) step.levels.push_back({side, price, qty});
+                 for (const auto& [side, qty] : orders) step.orders.push_back({side, qty, false});
+                 tape.steps.push_back(std::move(step));
+             },
+             py::arg("levels"), py::arg("orders"))
+        .def("__len__", [](const Tape& t) { return t.steps.size(); });
+
     py::class_<VecSimulator>(m, "VecSimulator")
         .def(py::init<std::vector<Config>, int, std::uint64_t, bool>(), py::arg("configs"),
              py::arg("n"), py::arg("seed"), py::arg("auto_reset") = true)
+        .def(py::init<const Config&, std::shared_ptr<Tape>, const std::vector<std::size_t>&>(),
+             py::arg("config"), py::arg("tape"), py::arg("starts"))
         .def("__len__", &VecSimulator::size)
         .def("step",
              [](VecSimulator& v, const FloatArray& actions) {

@@ -147,14 +147,41 @@ Agents trained with the default fees lose heavily (Table~\ref{tab:nse}). When re
 these costs, every controller ends up trading almost nothing. In this simulator, passive market making
 in Indian cash equities does not pay at these rates.
 
+\subsection{Replay of a real trading day}
+\begin{table}[t]
+\centering\scriptsize
+\setlength{\tabcolsep}{4pt}
+\caption{Real data, no retraining: Amazon on Nasdaq, 21 June 2012, 19 windows of 1{,}000 seconds.
+Tick-lots, with 95\% bootstrap intervals over windows.}
+\label{tab:replay}
+\input{tables/replay}
+\end{table}
+We replayed one day of Amazon order book data, a free LOBSTER sample \cite{huang2011}, through the
+same engine. One step is one second. The recorded book replaces the background makers and recorded
+market orders replace the simulated traders; the agent's orders pass through the same latency queue
+and shield. Prices and sizes are grouped so that the median spread is four ticks and the mean market order
+four lots, using the first hour, which is then excluded from the test. Nothing is retrained or
+retuned.
+
+No controller made a reliable profit (Table~\ref{tab:replay}). AS-flow roughly broke even without
+latency. PPO and SAC lost money at every latency, on average about 21 tick-lots per window more than
+AS-flow (95\% intervals $[11,34]$ and $[12,31]$). Their fills were already followed by adverse price moves at
+zero latency, and over ten steps real prices moved almost twice as far, relative to the spread, as in our calm market.
+Latency lowered P\&L for every controller. The order of AS-flow and the learned agents matches our stress tests, not our
+calm ones. The shield kept every controller inside 20 lots, while the unshielded fixed spread, PPO and SAC
+reached 38, 30 and 26. It did not measurably change PPO's P\&L.
+
+This is one share on one day, so it tests transfer and says little about profitability in general.
+
 \section{Discussion and Limitations}
 \textbf{Answer to the research question.} Shielding answers yes: it bounds inventory at every latency we
 tested and sharply reduces tail loss for the learned agents and the fixed spread. Learning answers only in part: shielded RL beats the
 textbook AS controller on many measures, but not a carefully tuned stationary variant under stress.
 
-\textbf{Limits.} All results come from a synthetic market that we designed, and no real order book
-data were used; replay of historical data is the most important next step. The agent's trades use up
-liquidity but do not move the hidden price. Latency is constant within an episode and applies only to
+\textbf{Limits.} Most results come from a synthetic market that we designed. The replay covers one
+share on one day in 2012, assumes a typical depth beyond the five recorded levels, leaves out hidden orders, and cannot show how
+others would have reacted to the agent. In both settings the agent's trades use up liquidity but do not move
+the underlying price. Latency is constant within an episode and applies only to
 orders, not to market data. Informed bursts are stylised, with a constant drift. An unshielded
 position larger than the visible book is closed at a fixed distance from the best price, which
 \emph{understates} the cost of extreme inventory. We tuned PPO and SAC by hand with a small number of
@@ -162,7 +189,7 @@ pilot runs, and SAC had one eighth of PPO's environment steps, so neither result
 what the algorithms can do. Counting both the old and the new quote during a replacement also makes
 the shield conservative near the cap.
 
-\textbf{Future work.} Learning a correction on top of AS-flow, a risk-sensitive objective in place of
+\textbf{Future work.} Replay over many shares and days, training on recorded data, learning a correction on top of AS-flow, a risk-sensitive objective in place of
 the quadratic penalty, recurrent policies that infer latency, and a reachability-based shield that
 credits cancellations already in flight.
 

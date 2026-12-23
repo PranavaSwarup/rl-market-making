@@ -13,12 +13,17 @@ STATS = ("pnl", "objective", "max_drawdown", "mean_abs_inventory", "max_abs_inve
 
 def run_episodes(controller, config, seed, episodes=EPISODES):
     """Returns {stat: array of length `episodes`}. Same seed, same market for every controller."""
-    sim = VecSimulator([config], episodes, seed, auto_reset=False)
+    return run_batch(controller, VecSimulator([config], episodes, seed, auto_reset=False),
+                     config.horizon)
+
+
+def run_batch(controller, sim, horizon):
+    """Steps a batch of episodes to the end and collects their statistics."""
     obs = sim.observe()
-    for _ in range(config.horizon):
+    for _ in range(horizon):
         obs, _, dones, _ = sim.step(controller(obs))
     assert dones.all()
-    rows = [sim.last_stats(i) for i in range(episodes)]
+    rows = [sim.last_stats(i) for i in range(len(sim))]
     return {k: np.array([r[k] for r in rows], dtype=float) for k in STATS}
 
 
